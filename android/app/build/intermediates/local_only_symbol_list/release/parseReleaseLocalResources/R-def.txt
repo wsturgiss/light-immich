@@ -1,0 +1,8 @@
+R_DEF: Internal format may change without notice
+local
+drawable ic_light_back
+drawable ic_light_select_off
+drawable ic_light_select_on
+drawable ic_light_toggle_off
+drawable ic_light_toggle_on
+style Theme.PhotoBackup

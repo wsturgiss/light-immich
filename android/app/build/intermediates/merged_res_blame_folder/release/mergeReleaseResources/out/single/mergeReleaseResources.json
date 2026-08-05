@@ -1,0 +1,22 @@
+[
+    {
+        "merged": "com.stan.lightphotobackup.app-release-55:/drawable_ic_light_toggle_off.xml.flat",
+        "source": "com.stan.lightphotobackup.app-main-56:/drawable/ic_light_toggle_off.xml"
+    },
+    {
+        "merged": "com.stan.lightphotobackup.app-release-55:/drawable_ic_light_toggle_on.xml.flat",
+        "source": "com.stan.lightphotobackup.app-main-56:/drawable/ic_light_toggle_on.xml"
+    },
+    {
+        "merged": "com.stan.lightphotobackup.app-release-55:/drawable_ic_light_select_on.xml.flat",
+        "source": "com.stan.lightphotobackup.app-main-56:/drawable/ic_light_select_on.xml"
+    },
+    {
+        "merged": "com.stan.lightphotobackup.app-release-55:/drawable_ic_light_back.xml.flat",
+        "source": "com.stan.lightphotobackup.app-main-56:/drawable/ic_light_back.xml"
+    },
+    {
+        "merged": "com.stan.lightphotobackup.app-release-55:/drawable_ic_light_select_off.xml.flat",
+        "source": "com.stan.lightphotobackup.app-main-56:/drawable/ic_light_select_off.xml"
+    }
+]
