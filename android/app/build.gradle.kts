@@ -1,15 +1,10 @@
-import java.util.Properties
-
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id("org.jetbrains.kotlin.plugin.compose"); id("org.jetbrains.kotlin.kapt"); id("org.jetbrains.kotlin.plugin.serialization") }
-val local = Properties().apply { rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use(::load) }
-val defaultServer = providers.gradleProperty("PHOTO_BACKUP_AUTH_SERVER_URL").orNull.orEmpty()
-val debugServer = local.getProperty("PHOTO_BACKUP_AUTH_SERVER_URL", defaultServer)
 android {
-    namespace = "com.stan.lightimmich"; compileSdk = 36
-    defaultConfig { applicationId = "com.stan.lightimmich"; minSdk = 26; targetSdk = 34; versionCode = 1; versionName = "1.0.0"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    namespace = "com.wsturgiss.lightimmich"; compileSdk = 36
+    defaultConfig { applicationId = "com.wsturgiss.lightimmich"; minSdk = 26; targetSdk = 34; versionCode = 1; versionName = "1.0.0"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     buildTypes {
-        debug { buildConfigField("String", "AUTH_SERVER_BASE_URL", "\"${debugServer.replace("\"", "\\\"")}\"") }
-        release { isMinifyEnabled = true; buildConfigField("String", "AUTH_SERVER_BASE_URL", "\"\""); proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") }
+        debug { }
+        release { isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") }
     }
     sourceSets["debug"].res.srcDir("src/debug/res")
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

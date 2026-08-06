@@ -1,0 +1,141 @@
+package com.wsturgiss.lightimmich.ui
+
+import android.app.Application
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import com.wsturgiss.lightimmich.PhotoBackupApplication
+import com.wsturgiss.lightimmich.backup.BackupScheduler
+import com.wsturgiss.lightimmich.database.BackupStatus
+import com.wsturgiss.lightimmich.database.BackupSummary
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+enum class ManualStatus { IDLE, STARTING, WAITING_FOR_NETWORK, RUNNING, SUCCEEDED, FAILED, AUTHORIZATION_EXPIRED }
+
+fun canStartManual(status: ManualStatus, cellularOverride: Boolean) =
+    status !in setOf(ManualStatus.STARTING, ManualStatus.WAITING_FOR_NETWORK, ManualStatus.RUNNING) || cellularOverride
+
+fun manualStatusFor(state: WorkInfo.State, category: String? = null) = when (state) {
+    WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> ManualStatus.WAITING_FOR_NETWORK
+    WorkInfo.State.RUNNING -> ManualStatus.RUNNING
+    WorkInfo.State.SUCCEEDED -> ManualStatus.SUCCEEDED
+    WorkInfo.State.FAILED -> if (category == "authorization_expired") ManualStatus.AUTHORIZATION_EXPIRED else ManualStatus.FAILED
+    WorkInfo.State.CANCELLED -> ManualStatus.FAILED
+}
+
+data class BackupUiState(
+    val connected: Boolean = false,
+    val configurationError: String? = null,
+    val summary: BackupSummary = BackupSummary(),
+    val counts: Map<BackupStatus, Int> = emptyMap(),
+    val manualStatus: ManualStatus = ManualStatus.IDLE,
+    val cellular: Boolean = false,
+    val periodic: Boolean = true,
+    val periodicMinutes: Int = 30,
+) {
+    val running get() = manualStatus in setOf(ManualStatus.STARTING, ManualStatus.WAITING_FOR_NETWORK, ManualStatus.RUNNING)
+}
+
+private data class TransientState(val error: String? = null, val manualStatus: ManualStatus = ManualStatus.IDLE)
+
+class BackupViewModel(app: Application) : AndroidViewModel(app) {
+    private val container = (app as PhotoBackupApplication).container
+    private val transient = MutableStateFlow(TransientState())
+    private var workObserver: Job? = null
+
+    val state: StateFlow<BackupUiState> = combine(
+        container.database.summary().observe(),
+        container.database.records().counts(),
+        container.settings.flow,
+        transient,
+    ) { summary, counts, preferences, temporary ->
+        BackupUiState(
+            connected = container.immich.connected(),
+            configurationError = temporary.error,
+            summary = summary ?: BackupSummary(),
+            counts = counts.associate { it.status to it.count },
+            manualStatus = temporary.manualStatus,
+            cellular = preferences.cellular,
+            periodic = preferences.periodic,
+            periodicMinutes = preferences.periodicMinutes,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BackupUiState(connected = container.immich.connected()))
+
+    fun scan() = viewModelScope.launch {
+        runCatching { container.coordinator.discover() }
+            .onFailure { Log.e("PhotoBackup", "scan failed", it) }
+    }
+
+    fun backUpNow(cellularOnce: Boolean = false) {
+        if (!canStartManual(state.value.manualStatus, cellularOnce)) return
+        transient.value = transient.value.copy(manualStatus = ManualStatus.STARTING, error = null)
+        viewModelScope.launch {
+            try {
+                container.settings.armAutomatic()
+                observeWork(BackupScheduler.now(getApplication(), state.value.cellular || cellularOnce))
+            } catch (error: Exception) {
+                Log.e("PhotoBackupWorker", "manual enqueue failed", error)
+                transient.value = transient.value.copy(manualStatus = ManualStatus.FAILED)
+            }
+        }
+    }
+
+    fun stop() {
+        BackupScheduler.stopManual(getApplication())
+        transient.value = transient.value.copy(manualStatus = ManualStatus.IDLE)
+    }
+
+    fun cellular(value: Boolean) = viewModelScope.launch {
+        container.settings.cellular(value)
+        BackupScheduler.periodic(getApplication(), value, state.value.periodic, state.value.periodicMinutes)
+    }
+
+    fun periodic(value: Boolean) = viewModelScope.launch {
+        container.settings.periodic(value)
+        BackupScheduler.periodic(getApplication(), state.value.cellular, value, state.value.periodicMinutes)
+    }
+
+    fun periodicMinutes(value: Int) = viewModelScope.launch {
+        container.settings.periodicMinutes(value)
+        BackupScheduler.periodic(getApplication(), state.value.cellular, state.value.periodic, value)
+    }
+
+    fun configureImmich(baseUrl: String, apiKey: String, allowHttp: Boolean) = viewModelScope.launch {
+        runCatching { container.immich.configure(baseUrl, apiKey, allowHttp) }
+            .onSuccess { transient.value = transient.value.copy(error = null) }
+            .onFailure { transient.value = transient.value.copy(error = it.message ?: "Unable to connect to Immich") }
+    }
+
+    fun requeueImmich() = viewModelScope.launch {
+        if (!state.value.running) container.database.records().requeueAll(System.currentTimeMillis())
+    }
+
+    fun retry() = viewModelScope.launch {
+        container.database.records().retryFailed()
+        backUpNow()
+    }
+
+    fun disconnect() = viewModelScope.launch {
+        container.immich.disconnect()
+        transient.value = TransientState()
+    }
+
+    private fun observeWork(id: UUID) {
+        workObserver?.cancel()
+        workObserver = viewModelScope.launch {
+            WorkManager.getInstance(getApplication()).getWorkInfoByIdFlow(id).filterNotNull().collect { info ->
+                transient.value = transient.value.copy(manualStatus = manualStatusFor(info.state, info.outputData.getString("category")))
+            }
+        }
+    }
+}

@@ -1,0 +1,12 @@
+# Android Studio project files
+.idea/
+*.iml
+
+# Gradle build state and outputs
+.gradle/
+**/build/
+
+# Local Android SDK configuration and signing keys
+local.properties
+*.jks
+*.keystore
