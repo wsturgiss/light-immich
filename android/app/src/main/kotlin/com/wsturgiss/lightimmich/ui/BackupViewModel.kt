@@ -21,9 +21,12 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 enum class ManualStatus { IDLE, STARTING, WAITING_FOR_NETWORK, RUNNING, SUCCEEDED, FAILED, AUTHORIZATION_EXPIRED }
+enum class ConnectionStatus { IDLE, ATTEMPTING, CONNECTED, FAILED }
 
 fun canStartManual(status: ManualStatus, cellularOverride: Boolean) =
     status !in setOf(ManualStatus.STARTING, ManualStatus.WAITING_FOR_NETWORK, ManualStatus.RUNNING) || cellularOverride
+
+fun canStartConnection(status: ConnectionStatus) = status != ConnectionStatus.ATTEMPTING
 
 fun manualStatusFor(state: WorkInfo.State, category: String? = null) = when (state) {
     WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> ManualStatus.WAITING_FOR_NETWORK
@@ -36,6 +39,7 @@ fun manualStatusFor(state: WorkInfo.State, category: String? = null) = when (sta
 data class BackupUiState(
     val connected: Boolean = false,
     val configurationError: String? = null,
+    val connectionStatus: ConnectionStatus = ConnectionStatus.IDLE,
     val summary: BackupSummary = BackupSummary(),
     val counts: Map<BackupStatus, Int> = emptyMap(),
     val manualStatus: ManualStatus = ManualStatus.IDLE,
@@ -46,7 +50,11 @@ data class BackupUiState(
     val running get() = manualStatus in setOf(ManualStatus.STARTING, ManualStatus.WAITING_FOR_NETWORK, ManualStatus.RUNNING)
 }
 
-private data class TransientState(val error: String? = null, val manualStatus: ManualStatus = ManualStatus.IDLE)
+private data class TransientState(
+    val error: String? = null,
+    val connectionStatus: ConnectionStatus = ConnectionStatus.IDLE,
+    val manualStatus: ManualStatus = ManualStatus.IDLE,
+)
 
 class BackupViewModel(app: Application) : AndroidViewModel(app) {
     private val container = (app as PhotoBackupApplication).container
@@ -62,6 +70,7 @@ class BackupViewModel(app: Application) : AndroidViewModel(app) {
         BackupUiState(
             connected = container.immich.connected(),
             configurationError = temporary.error,
+            connectionStatus = temporary.connectionStatus,
             summary = summary ?: BackupSummary(),
             counts = counts.associate { it.status to it.count },
             manualStatus = temporary.manualStatus,
@@ -110,10 +119,19 @@ class BackupViewModel(app: Application) : AndroidViewModel(app) {
         BackupScheduler.periodic(getApplication(), state.value.cellular, state.value.periodic, value)
     }
 
-    fun configureImmich(baseUrl: String, apiKey: String, allowHttp: Boolean) = viewModelScope.launch {
+    fun configureImmich(baseUrl: String, apiKey: String, allowHttp: Boolean) {
+        if (!canStartConnection(transient.value.connectionStatus)) return
+        transient.value = transient.value.copy(error = null, connectionStatus = ConnectionStatus.ATTEMPTING)
+        viewModelScope.launch {
         runCatching { container.immich.configure(baseUrl, apiKey, allowHttp) }
-            .onSuccess { transient.value = transient.value.copy(error = null) }
-            .onFailure { transient.value = transient.value.copy(error = it.message ?: "Unable to connect to Immich") }
+            .onSuccess { transient.value = transient.value.copy(error = null, connectionStatus = ConnectionStatus.CONNECTED) }
+            .onFailure {
+                transient.value = transient.value.copy(
+                    error = it.message ?: "Unable to connect to Immich",
+                    connectionStatus = ConnectionStatus.FAILED,
+                )
+            }
+        }
     }
 
     fun requeueImmich() = viewModelScope.launch {

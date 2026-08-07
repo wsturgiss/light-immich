@@ -4,7 +4,7 @@
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
-    <application android:name=".PhotoBackupApplication" android:allowBackup="false" android:fullBackupContent="false" android:label="Light Immich" android:theme="@style/Theme.PhotoBackup" android:usesCleartextTraffic="true">
+    <application android:name=".PhotoBackupApplication" android:allowBackup="false" android:fullBackupContent="false" android:label="Immich" android:theme="@style/Theme.PhotoBackup" android:usesCleartextTraffic="true">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>

@@ -8,5 +8,6 @@
 
 # Local Android SDK configuration and signing keys
 local.properties
+keystore.properties
 *.jks
 *.keystore

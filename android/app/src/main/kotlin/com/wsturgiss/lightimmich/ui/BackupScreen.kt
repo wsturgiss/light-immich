@@ -8,8 +8,6 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,6 +20,7 @@ import com.wsturgiss.lightimmich.settings.PERIODIC_FREQUENCY_MINUTES
 import com.thelightphone.sdk.ui.*
 
 enum class PhotoAccess { NONE, LIMITED, FULL }
+private enum class SetupField { SERVER_URL, API_KEY }
 
 @Composable
 fun PhotoBackupTheme(content: @Composable () -> Unit) {
@@ -229,7 +228,6 @@ fun BackupScreen(
             }
 
             else -> {
-                InformationRow("Provider", "Immich")
                 InformationRow("Status", statusText(state, waiting))
                 InformationRow("Photos waiting", waiting.toString())
                 if (state.manualStatus != ManualStatus.RUNNING) {
@@ -278,23 +276,52 @@ fun ImmichSetupScreen(state: BackupUiState, back: () -> Unit, vm: BackupViewMode
     var serverUrl by remember { mutableStateOf("") }
     var apiKey by remember { mutableStateOf("") }
     var allowHttp by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<SetupField?>(null) }
+    val connecting = state.connectionStatus == ConnectionStatus.ATTEMPTING
     val errorRequester = remember { BringIntoViewRequester() }
     LaunchedEffect(state.configurationError) {
         if (state.configurationError != null) errorRequester.bringIntoView()
     }
+    editing?.let { field ->
+        LightKeyboardEditor(
+            title = if (field == SetupField.SERVER_URL) "Server URL" else "API key",
+            initialValue = if (field == SetupField.SERVER_URL) serverUrl else apiKey,
+            password = field == SetupField.API_KEY,
+            onSubmit = { value ->
+                if (field == SetupField.SERVER_URL) serverUrl = value else apiKey = value
+                editing = null
+            },
+            onBack = { editing = null },
+        )
+        return
+    }
     ScreenFrame(
         title = "Connect Immich",
         leftButton = LightBarButton.LightIcon(LightIcons.BACK, onClick = back),
-        bottomItems = listOf(LightBarButton.Text("Connect", onClick = { vm.configureImmich(serverUrl, apiKey, allowHttp) })),
+        bottomItems = listOf(
+            when (state.connectionStatus) {
+                ConnectionStatus.ATTEMPTING -> LightBarButton.Text("Connecting...", onClick = null)
+                ConnectionStatus.CONNECTED -> LightBarButton.Text("Done", onClick = back)
+                else -> LightBarButton.Text("Connect", onClick = { vm.configureImmich(serverUrl, apiKey, allowHttp) })
+            },
+        ),
     ) {
         BodyMessage("Immich server", "Enter your Immich server URL and an API key from its API Keys settings.")
         Spacer(Modifier.height(.8f.gridUnitsAsDp()))
-        OutlinedTextField(value = serverUrl, onValueChange = { serverUrl = it }, label = { LightText("Server URL", LightTextVariant.Detail) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        InformationRow("Server URL", serverUrl.ifBlank { "Not set" }, onClick = if (connecting) null else { { editing = SetupField.SERVER_URL } })
         Spacer(Modifier.height(.6f.gridUnitsAsDp()))
-        OutlinedTextField(value = apiKey, onValueChange = { apiKey = it }, label = { LightText("API key", LightTextVariant.Detail) }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+        InformationRow("API key", if (apiKey.isBlank()) "Not set" else "Set", onClick = if (connecting) null else { { editing = SetupField.API_KEY } })
         Spacer(Modifier.height(.8f.gridUnitsAsDp()))
-        ToggleRow("Allow unencrypted HTTP", allowHttp) { allowHttp = !allowHttp }
+        ToggleRow("Allow unencrypted HTTP", allowHttp) { if (!connecting) allowHttp = !allowHttp }
         if (allowHttp) LightText("HTTP sends your API key and photos without encryption. Use it only on a trusted local network.", LightTextVariant.Detail, lighten = true)
+        if (connecting) {
+            Spacer(Modifier.height(.8f.gridUnitsAsDp()))
+            LightText("Attempting to connect...", LightTextVariant.Detail, lighten = true)
+        }
+        if (state.connectionStatus == ConnectionStatus.CONNECTED) {
+            Spacer(Modifier.height(.8f.gridUnitsAsDp()))
+            LightText("Connected to Immich.", LightTextVariant.Detail, lighten = true)
+        }
         state.configurationError?.let { error ->
             Spacer(Modifier.height(.8f.gridUnitsAsDp()))
             LightText(error, LightTextVariant.Detail, lighten = true, modifier = Modifier.bringIntoViewRequester(errorRequester))

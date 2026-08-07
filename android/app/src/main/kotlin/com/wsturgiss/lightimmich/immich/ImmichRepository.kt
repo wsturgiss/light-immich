@@ -14,7 +14,9 @@ import okhttp3.MediaType.Companion.toMediaType
 import okio.BufferedSink
 import okio.source
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.time.Instant
+import java.util.concurrent.TimeUnit
 
 data class ImmichCredentials(val baseUrl: String, val apiKey: String)
 
@@ -55,7 +57,12 @@ class ImmichApi(private val resolver: ContentResolver, private val client: OkHtt
     private val json = Json { ignoreUnknownKeys = true }
 
     fun validate(credentials: ImmichCredentials) {
-        execute(credentials, Request.Builder().url(url(credentials.baseUrl, "/api/users/me")).header("x-api-key", credentials.apiKey).get().build()) { Unit }
+        execute(
+            credentials,
+            Request.Builder().url(url(credentials.baseUrl, "/api/users/me")).header("x-api-key", credentials.apiKey).get().build(),
+            client.newBuilder().callTimeout(CONNECTION_TIMEOUT_SECONDS, TimeUnit.SECONDS).build(),
+            validationRequest = true,
+        ) { Unit }
     }
 
     fun upload(credentials: ImmichBackupCredentials, item: BackupRecord): String {
@@ -81,8 +88,14 @@ class ImmichApi(private val resolver: ContentResolver, private val client: OkHtt
 
     private fun timestamp(value: Long?) = Instant.ofEpochMilli(value ?: System.currentTimeMillis()).toString()
     private fun url(base: String, path: String) = base.trimEnd('/') + path
-    private fun <T> execute(credentials: ImmichCredentials, request: Request, parse: (String) -> T): T = try {
-        client.newCall(request).execute().use {
+    private fun <T> execute(
+        credentials: ImmichCredentials,
+        request: Request,
+        http: OkHttpClient = client,
+        validationRequest: Boolean = false,
+        parse: (String) -> T,
+    ): T = try {
+        http.newCall(request).execute().use {
             Log.i("PhotoBackupImmich", "server response HTTP ${it.code}")
             if (it.code == 401 || it.code == 403) throw ImmichAuthorizationException()
             if (!it.isSuccessful) throw UploadException("immich_http_${it.code}", "Immich returned HTTP ${it.code}", it.code == 408 || it.code == 429 || it.code >= 500, it.header("Retry-After")?.toLongOrNull()?.times(1000))
@@ -92,11 +105,17 @@ class ImmichApi(private val resolver: ContentResolver, private val client: OkHtt
         throw e
     } catch (e: UploadException) {
         throw e
+    } catch (e: InterruptedIOException) {
+        if (validationRequest) {
+            throw UploadException("immich_connection_timeout", "Connection timed out after $CONNECTION_TIMEOUT_SECONDS seconds. Check the server URL and network.", true)
+        }
+        throw unreachable()
     } catch (e: IOException) {
         throw unreachable()
     }
 
     companion object {
+        const val CONNECTION_TIMEOUT_SECONDS = 20L
         fun unreachable() = UploadException("immich_unreachable", "Immich server is unreachable. Check the server URL and network.", true)
     }
 }
