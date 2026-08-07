@@ -194,21 +194,18 @@ fun BackupScreen(
     access: PhotoAccess,
     requestPermission: () -> Unit,
     details: () -> Unit,
-    configureImmich: () -> Unit,
+    settings: () -> Unit,
     vm: BackupViewModel,
 ) {
     val waiting = waitingCount(state)
     val bottomAction = when {
         access == PhotoAccess.LIMITED -> LightBarButton.Text("Allow all photo access", onClick = requestPermission)
         access == PhotoAccess.NONE -> LightBarButton.Text("Allow photo access", onClick = requestPermission)
-        !state.connected -> LightBarButton.Text("Configure Immich", onClick = configureImmich)
         state.running -> LightBarButton.Text("Stop backup", onClick = vm::stop)
         else -> null
     }
 
-    ScreenFrame(
-        bottomItems = listOfNotNull(bottomAction),
-    ) {
+    ScreenFrame(bottomItems = listOfNotNull(LightBarButton.Text("Settings", onClick = settings), bottomAction)) {
         when {
             access == PhotoAccess.LIMITED -> BodyMessage(
                 "Limited photo access",
@@ -223,48 +220,59 @@ fun BackupScreen(
             !state.connected -> {
                 BodyMessage(
                     "Immich not connected",
-                    state.configurationError ?: "Configure your Immich server and API key to begin automatic backup.",
+                    state.configurationError ?: "Configure your Immich server and API key in Settings to begin automatic backup.",
                 )
             }
 
             else -> {
                 InformationRow("Status", statusText(state, waiting))
                 InformationRow("Photos waiting", waiting.toString())
-                if (state.manualStatus != ManualStatus.RUNNING) {
-                    ActionRow("Back up now", vm::backUpNow)
+                if (state.manualStatus == ManualStatus.IDLE && waiting > 0 && state.periodic) {
+                    state.nextSyncMillis?.let { InformationRow("Approximate sync window", formatTime(it)) }
                 }
                 if (!state.running) {
+                    ActionRow("Back up now", vm::backUpNow)
+                    if (!state.cellular) ActionRow("Back up over cellular now") { vm.backUpNow(true) }
                     ActionRow("Re-queue all photos", vm::requeueImmich)
                     LightText("Requeues every local photo. Immich detects duplicates.", LightTextVariant.Detail, lighten = true)
                 }
-                if (failedCount(state) > 0) {
-                    ActionRow("Retry failed", vm::retry)
-                }
+                if (failedCount(state) > 0) ActionRow("Retry failed", vm::retry)
                 Spacer(Modifier.height(.8f.gridUnitsAsDp()))
-                ToggleRow("Back up over cellular", state.cellular) {
-                    vm.cellular(!state.cellular)
-                }
-                if (!state.cellular && state.manualStatus != ManualStatus.RUNNING) {
-                    ActionRow("Back up over cellular now") { vm.backUpNow(true) }
-                }
-                ToggleRow("Periodic backup", state.periodic) {
-                    vm.periodic(!state.periodic)
-                }
-                if (state.periodic) {
-                    PERIODIC_FREQUENCY_MINUTES.forEach { minutes ->
-                        FrequencyRow(minutes, state.periodicMinutes == minutes) {
-                            vm.periodicMinutes(minutes)
-                        }
-                    }
-                }
-                ActionRow("Last backup details", details)
-                Spacer(Modifier.height(.8f.gridUnitsAsDp()))
-                InformationRow("Last backup", state.summary.lastSuccessMillis?.let(::formatDate) ?: "Not yet")
                 InformationRow(
-                    "Account",
-                    if (state.manualStatus == ManualStatus.AUTHORIZATION_EXPIRED) "Reconnect" else "Connected",
+                    "Last backup",
+                    state.summary.lastSuccessMillis?.let(::formatDate) ?: "Not yet",
+                    onClick = details,
                 )
-                ActionRow("Disconnect account", vm::disconnect)
+            }
+        }
+    }
+}
+
+@Composable
+fun SettingsScreen(state: BackupUiState, back: () -> Unit, configureImmich: () -> Unit, vm: BackupViewModel) {
+    ScreenFrame(
+        title = "Settings",
+        leftButton = LightBarButton.LightIcon(LightIcons.BACK, onClick = back),
+    ) {
+        if (state.connected) {
+            InformationRow("Account", "Connected")
+            ActionRow("Disconnect account", vm::disconnect)
+        } else {
+            InformationRow("Account", "Not connected")
+            ActionRow("Connect Immich", configureImmich)
+        }
+        Spacer(Modifier.height(.8f.gridUnitsAsDp()))
+        ToggleRow("Back up over cellular", state.cellular) {
+            vm.cellular(!state.cellular)
+        }
+        ToggleRow("Periodic backup", state.periodic) {
+            vm.periodic(!state.periodic)
+        }
+        if (state.periodic) {
+            PERIODIC_FREQUENCY_MINUTES.forEach { minutes ->
+                FrequencyRow(minutes, state.periodicMinutes == minutes) {
+                    vm.periodicMinutes(minutes)
+                }
             }
         }
     }
@@ -331,6 +339,10 @@ fun ImmichSetupScreen(state: BackupUiState, back: () -> Unit, vm: BackupViewMode
 
 fun formatDate(value: Long): String = java.text.DateFormat
     .getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+    .format(java.util.Date(value))
+
+fun formatTime(value: Long): String = java.text.DateFormat
+    .getTimeInstance(java.text.DateFormat.SHORT)
     .format(java.util.Date(value))
 
 @Composable

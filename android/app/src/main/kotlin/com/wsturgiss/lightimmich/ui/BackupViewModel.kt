@@ -46,6 +46,7 @@ data class BackupUiState(
     val cellular: Boolean = false,
     val periodic: Boolean = true,
     val periodicMinutes: Int = 30,
+    val nextSyncMillis: Long? = null,
 ) {
     val running get() = manualStatus in setOf(ManualStatus.STARTING, ManualStatus.WAITING_FOR_NETWORK, ManualStatus.RUNNING)
 }
@@ -60,7 +61,6 @@ class BackupViewModel(app: Application) : AndroidViewModel(app) {
     private val container = (app as PhotoBackupApplication).container
     private val transient = MutableStateFlow(TransientState())
     private var workObserver: Job? = null
-
     val state: StateFlow<BackupUiState> = combine(
         container.database.summary().observe(),
         container.database.records().counts(),
@@ -77,6 +77,7 @@ class BackupViewModel(app: Application) : AndroidViewModel(app) {
             cellular = preferences.cellular,
             periodic = preferences.periodic,
             periodicMinutes = preferences.periodicMinutes,
+            nextSyncMillis = preferences.nextSyncMillis,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BackupUiState(connected = container.immich.connected()))
 
@@ -106,17 +107,17 @@ class BackupViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cellular(value: Boolean) = viewModelScope.launch {
         container.settings.cellular(value)
-        BackupScheduler.periodic(getApplication(), value, state.value.periodic, state.value.periodicMinutes)
+        container.settings.nextSync(BackupScheduler.periodic(getApplication(), value, state.value.periodic, state.value.periodicMinutes, rescheduleFromNow = true))
     }
 
     fun periodic(value: Boolean) = viewModelScope.launch {
         container.settings.periodic(value)
-        BackupScheduler.periodic(getApplication(), state.value.cellular, value, state.value.periodicMinutes)
+        container.settings.nextSync(BackupScheduler.periodic(getApplication(), state.value.cellular, value, state.value.periodicMinutes, rescheduleFromNow = true))
     }
 
     fun periodicMinutes(value: Int) = viewModelScope.launch {
         container.settings.periodicMinutes(value)
-        BackupScheduler.periodic(getApplication(), state.value.cellular, state.value.periodic, value)
+        container.settings.nextSync(BackupScheduler.periodic(getApplication(), state.value.cellular, state.value.periodic, value, rescheduleFromNow = true))
     }
 
     fun configureImmich(baseUrl: String, apiKey: String, allowHttp: Boolean) {
@@ -124,7 +125,10 @@ class BackupViewModel(app: Application) : AndroidViewModel(app) {
         transient.value = transient.value.copy(error = null, connectionStatus = ConnectionStatus.ATTEMPTING)
         viewModelScope.launch {
         runCatching { container.immich.configure(baseUrl, apiKey, allowHttp) }
-            .onSuccess { transient.value = transient.value.copy(error = null, connectionStatus = ConnectionStatus.CONNECTED) }
+            .onSuccess {
+                container.settings.armAutomatic()
+                transient.value = transient.value.copy(error = null, connectionStatus = ConnectionStatus.CONNECTED)
+            }
             .onFailure {
                 transient.value = transient.value.copy(
                     error = it.message ?: "Unable to connect to Immich",

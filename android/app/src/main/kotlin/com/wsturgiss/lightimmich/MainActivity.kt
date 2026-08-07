@@ -29,6 +29,7 @@ import com.wsturgiss.lightimmich.ui.DetailsScreen
 import com.wsturgiss.lightimmich.ui.ImmichSetupScreen
 import com.wsturgiss.lightimmich.ui.PhotoAccess
 import com.wsturgiss.lightimmich.ui.PhotoBackupTheme
+import com.wsturgiss.lightimmich.ui.SettingsScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -63,6 +64,7 @@ class MainActivity : ComponentActivity() {
                 val state by vm.state.collectAsStateWithLifecycle()
                 var details by remember { mutableStateOf(false) }
                 var immichSetup by remember { mutableStateOf(false) }
+                var settings by remember { mutableStateOf(false) }
                 val full = hasFullPhotoAccess()
                 val limited = Build.VERSION.SDK_INT >= 34 && ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
                 val access = if (full) PhotoAccess.FULL else if (limited) PhotoAccess.LIMITED else PhotoAccess.NONE
@@ -70,6 +72,7 @@ class MainActivity : ComponentActivity() {
                 when {
                     details -> DetailsScreen(state, { details = false }, vm)
                     immichSetup -> ImmichSetupScreen(state, { immichSetup = false }, vm)
+                    settings -> SettingsScreen(state, { settings = false }, { immichSetup = true }, vm)
                     else -> BackupScreen(
                         state = state,
                         access = access,
@@ -80,7 +83,7 @@ class MainActivity : ComponentActivity() {
                             )
                         },
                         details = { details = true },
-                        configureImmich = { immichSetup = true },
+                        settings = { settings = true },
                         vm = vm,
                     )
                 }

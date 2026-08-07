@@ -51,7 +51,12 @@ class PhotoBackupApplication : Application() {
         BackupScheduler.cancelLegacyManual(this)
         appScope.launch {
             val prefs = container.settings.flow.first()
+            // Existing configured accounts predate automatic backup being armed at setup.
+            if (container.immich.connected()) container.settings.armAutomatic()
             BackupScheduler.periodic(this@PhotoBackupApplication, prefs.cellular, prefs.periodic, prefs.periodicMinutes)
+            if (prefs.periodic && (prefs.nextSyncMillis == null || prefs.nextSyncMillis <= System.currentTimeMillis())) {
+                container.settings.nextSync(BackupScheduler.nextPeriodicSyncMillis(prefs.periodicMinutes))
+            }
         }
     }
 }
