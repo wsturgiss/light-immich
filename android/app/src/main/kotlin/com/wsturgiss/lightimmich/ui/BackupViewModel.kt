@@ -1,6 +1,9 @@
 package com.wsturgiss.lightimmich.ui
 
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -22,9 +25,13 @@ import java.util.UUID
 
 enum class ManualStatus { IDLE, STARTING, WAITING_FOR_NETWORK, RUNNING, SUCCEEDED, FAILED, AUTHORIZATION_EXPIRED }
 enum class ConnectionStatus { IDLE, ATTEMPTING, CONNECTED, FAILED }
+enum class ManualBackupNetwork(val label: String) { WIFI("Wi-Fi"), CELLULAR("over cellular") }
 
 fun canStartManual(status: ManualStatus, cellularOverride: Boolean) =
     status !in setOf(ManualStatus.STARTING, ManualStatus.WAITING_FOR_NETWORK, ManualStatus.RUNNING) || cellularOverride
+
+fun manualBackupNetwork(cellularAllowed: Boolean, wifiConnected: Boolean) =
+    if (wifiConnected || !cellularAllowed) ManualBackupNetwork.WIFI else ManualBackupNetwork.CELLULAR
 
 fun canStartConnection(status: ConnectionStatus) = status != ConnectionStatus.ATTEMPTING
 
@@ -44,6 +51,7 @@ data class BackupUiState(
     val counts: Map<BackupStatus, Int> = emptyMap(),
     val manualStatus: ManualStatus = ManualStatus.IDLE,
     val cellular: Boolean = false,
+    val wifiConnected: Boolean = false,
     val periodic: Boolean = true,
     val periodicMinutes: Int = 30,
     val nextSyncMillis: Long? = null,
@@ -60,13 +68,21 @@ private data class TransientState(
 class BackupViewModel(app: Application) : AndroidViewModel(app) {
     private val container = (app as PhotoBackupApplication).container
     private val transient = MutableStateFlow(TransientState())
+    private val connectivity = app.getSystemService(ConnectivityManager::class.java)
+    private val wifiConnected = MutableStateFlow(isWifiConnected())
     private var workObserver: Job? = null
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = updateWifiConnection()
+        override fun onLost(network: Network) = updateWifiConnection()
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = updateWifiConnection()
+    }
     val state: StateFlow<BackupUiState> = combine(
         container.database.summary().observe(),
         container.database.records().counts(),
         container.settings.flow,
         transient,
-    ) { summary, counts, preferences, temporary ->
+        wifiConnected,
+    ) { summary, counts, preferences, temporary, wifi ->
         BackupUiState(
             connected = container.immich.connected(),
             configurationError = temporary.error,
@@ -75,24 +91,30 @@ class BackupViewModel(app: Application) : AndroidViewModel(app) {
             counts = counts.associate { it.status to it.count },
             manualStatus = temporary.manualStatus,
             cellular = preferences.cellular,
+            wifiConnected = wifi,
             periodic = preferences.periodic,
             periodicMinutes = preferences.periodicMinutes,
             nextSyncMillis = preferences.nextSyncMillis,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BackupUiState(connected = container.immich.connected()))
 
+    init {
+        connectivity.registerDefaultNetworkCallback(networkCallback)
+    }
+
     fun scan() = viewModelScope.launch {
         runCatching { container.coordinator.discover() }
             .onFailure { Log.e("PhotoBackup", "scan failed", it) }
     }
 
-    fun backUpNow(cellularOnce: Boolean = false) {
-        if (!canStartManual(state.value.manualStatus, cellularOnce)) return
+    fun backUpNow() {
+        val network = manualBackupNetwork(state.value.cellular, state.value.wifiConnected)
+        if (!canStartManual(state.value.manualStatus, network == ManualBackupNetwork.CELLULAR)) return
         transient.value = transient.value.copy(manualStatus = ManualStatus.STARTING, error = null)
         viewModelScope.launch {
             try {
                 container.settings.armAutomatic()
-                observeWork(BackupScheduler.now(getApplication(), state.value.cellular || cellularOnce))
+                observeWork(BackupScheduler.now(getApplication(), network == ManualBackupNetwork.CELLULAR))
             } catch (error: Exception) {
                 Log.e("PhotoBackupWorker", "manual enqueue failed", error)
                 transient.value = transient.value.copy(manualStatus = ManualStatus.FAILED)
@@ -151,6 +173,18 @@ class BackupViewModel(app: Application) : AndroidViewModel(app) {
         container.immich.disconnect()
         transient.value = TransientState()
     }
+
+    override fun onCleared() {
+        connectivity.unregisterNetworkCallback(networkCallback)
+        super.onCleared()
+    }
+
+    private fun updateWifiConnection() {
+        wifiConnected.value = isWifiConnected()
+    }
+
+    private fun isWifiConnected() = connectivity.activeNetwork?.let(connectivity::getNetworkCapabilities)
+        ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
 
     private fun observeWork(id: UUID) {
         workObserver?.cancel()

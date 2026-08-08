@@ -1,6 +1,7 @@
 package com.wsturgiss.lightimmich
 
 import com.wsturgiss.lightimmich.database.BackupStatus
+import com.wsturgiss.lightimmich.database.BackupSummary
 import com.wsturgiss.lightimmich.media.*
 import com.wsturgiss.lightimmich.ui.formatDate
 import com.wsturgiss.lightimmich.ui.formatTime
@@ -25,8 +26,10 @@ class PolicyTest {
  @Test fun existingRecordsAndCountsAggregate(){val photos=listOf(item(1,"v","Pictures/Light/"),item(2,"v","Pictures/Screenshots/"),item(2,"v","Pictures/Screenshots/"));assertEquals(FolderCounts(1,1),DiscoveryAccounting.itemCounts(photos));assertEquals(0,DiscoveryAccounting.newItemCount(photos,setOf("v" to 1L,"v" to 2L)))}
  @Test fun unreachableImmichServerIsRetryable(){val error=ImmichApi.unreachable();assertEquals("immich_unreachable",error.code);assertTrue(error.retryable)}
   @Test fun stateAndDateUtilities(){assertTrue(BackupStatus.entries.contains(BackupStatus.AWAITING_MEDIA_CREATION));assertTrue(formatDate(0).isNotBlank());assertTrue(formatTime(0).isNotBlank())}
- @Test fun manualWorkReplacesStaleRequests(){assertEquals(ExistingWorkPolicy.REPLACE,BackupScheduler.manualPolicy);assertEquals(NetworkType.UNMETERED,BackupScheduler.manualNetworkType(false));assertEquals(NetworkType.CONNECTED,BackupScheduler.manualNetworkType(true))}
- @Test fun workInfoReachesVisibleUiStates(){assertEquals(ManualStatus.WAITING_FOR_NETWORK,manualStatusFor(WorkInfo.State.ENQUEUED));assertEquals(ManualStatus.RUNNING,manualStatusFor(WorkInfo.State.RUNNING));assertEquals(ManualStatus.SUCCEEDED,manualStatusFor(WorkInfo.State.SUCCEEDED));assertEquals(ManualStatus.AUTHORIZATION_EXPIRED,manualStatusFor(WorkInfo.State.FAILED,"authorization_expired"));assertEquals(ManualStatus.FAILED,manualStatusFor(WorkInfo.State.FAILED))}
+  @Test fun manualWorkReplacesStaleRequests(){assertEquals(ExistingWorkPolicy.REPLACE,BackupScheduler.manualPolicy);assertEquals(NetworkType.UNMETERED,BackupScheduler.manualNetworkType(false));assertEquals(NetworkType.CONNECTED,BackupScheduler.manualNetworkType(true))}
+  @Test fun manualBackupPrefersWifiAndUsesCellularOnlyAsFallback(){assertEquals(ManualBackupNetwork.WIFI,manualBackupNetwork(true,true));assertEquals(ManualBackupNetwork.CELLULAR,manualBackupNetwork(true,false));assertEquals(ManualBackupNetwork.WIFI,manualBackupNetwork(false,false))}
+   @Test fun workInfoReachesVisibleUiStates(){assertEquals(ManualStatus.WAITING_FOR_NETWORK,manualStatusFor(WorkInfo.State.ENQUEUED));assertEquals(ManualStatus.RUNNING,manualStatusFor(WorkInfo.State.RUNNING));assertEquals(ManualStatus.SUCCEEDED,manualStatusFor(WorkInfo.State.SUCCEEDED));assertEquals(ManualStatus.AUTHORIZATION_EXPIRED,manualStatusFor(WorkInfo.State.FAILED,"authorization_expired"));assertEquals(ManualStatus.FAILED,manualStatusFor(WorkInfo.State.FAILED))}
+  @Test fun queuedPhotosOverrideCompletedManualWorkStatus(){val state=BackupUiState(summary=BackupSummary(),counts=mapOf(BackupStatus.PENDING to 1),manualStatus=ManualStatus.SUCCEEDED);assertEquals("1 photo waiting",statusText(state,1))}
   @Test fun repeatedTapsAreBoundedAndButtonReenables(){assertFalse(canStartManual(ManualStatus.RUNNING,false));assertFalse(canStartManual(ManualStatus.WAITING_FOR_NETWORK,false));assertTrue(canStartManual(ManualStatus.WAITING_FOR_NETWORK,true));assertTrue(canStartManual(ManualStatus.SUCCEEDED,false));assertTrue(canStartManual(ManualStatus.FAILED,false))}
   @Test fun connectionAttemptsAreBoundedAndCanRetry(){assertFalse(canStartConnection(ConnectionStatus.ATTEMPTING));assertTrue(canStartConnection(ConnectionStatus.IDLE));assertTrue(canStartConnection(ConnectionStatus.FAILED));assertTrue(canStartConnection(ConnectionStatus.CONNECTED))}
   @Test fun validationHasShortTotalTimeout(){assertEquals(20L,ImmichApi.CONNECTION_TIMEOUT_SECONDS)}

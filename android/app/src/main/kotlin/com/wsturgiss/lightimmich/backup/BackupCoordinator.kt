@@ -52,7 +52,7 @@ class BackupCoordinator(
             val repaired = scan.photos.sumOf { db.records().repairSize(it.volume, it.id, it.size, now) }
             if (scan.photos.isNotEmpty()) db.records().markMissing(scan.photos.map { it.uri.toString() }, now)
             db.summary().save(
-                BackupSummary(
+                (db.summary().get() ?: BackupSummary()).copy(
                     lastScanMillis = now,
                     discovered = inserted,
                     waiting = db.records().pendingCount(),
@@ -68,6 +68,12 @@ class BackupCoordinator(
     suspend fun run(): BackupResult = mutex.withLock {
         withContext(Dispatchers.IO) {
             val startedAt = System.currentTimeMillis()
+            db.summary().save(
+                (db.summary().get() ?: BackupSummary()).copy(
+                    lastAttemptMillis = startedAt,
+                    operation = "Scanning",
+                ),
+            )
             val recovered = db.records().recoverInterrupted(startedAt)
             if (BuildConfig.DEBUG && recovered > 0) Log.i("PhotoBackupWorker", "recovered interrupted=$recovered")
 
@@ -81,11 +87,11 @@ class BackupCoordinator(
                 Log.i("PhotoBackupMedia", "database already=${records.size - inserted} inserted=$inserted repairedSizes=$repaired pending=${db.records().pendingCount()}")
             }
             db.summary().save(
-                BackupSummary(
+                (db.summary().get() ?: BackupSummary()).copy(
                     lastScanMillis = startedAt,
                     lastAttemptMillis = startedAt,
                     discovered = inserted,
-                    operation = "Scanning",
+                    operation = "Syncing",
                     pathCategories = scan.photos.mapNotNull { it.relativePath?.substringBefore('/') }.distinct().joinToString(),
                 ),
             )
@@ -157,11 +163,12 @@ class BackupCoordinator(
 
             val endedAt = System.currentTimeMillis()
             if (uploaded > 0) settings.success(endedAt)
+            val summary = db.summary().get() ?: BackupSummary()
             db.summary().save(
-                BackupSummary(
+                summary.copy(
                     lastScanMillis = startedAt,
                     lastAttemptMillis = endedAt,
-                    lastSuccessMillis = if (uploaded > 0) endedAt else null,
+                    lastSuccessMillis = if (uploaded > 0) endedAt else summary.lastSuccessMillis,
                     discovered = inserted,
                     uploaded = uploaded,
                     failed = failed,

@@ -185,6 +185,8 @@ typealias LightBottomBarItem = LightBarButton
 sealed class LightIconConfiguration(val name: String, val resource: Int)
 object LightIcons {
     object BACK : LightIconConfiguration("back", com.wsturgiss.lightimmich.R.drawable.ic_light_back)
+    object ARROW_RIGHT : LightIconConfiguration("arrow right", com.wsturgiss.lightimmich.R.drawable.ic_light_arrow_right)
+    object REFRESH : LightIconConfiguration("refresh", com.wsturgiss.lightimmich.R.drawable.ic_light_refresh)
     object TOGGLE_OFF : LightIconConfiguration("toggle off", com.wsturgiss.lightimmich.R.drawable.ic_light_toggle_off)
     object TOGGLE_ON : LightIconConfiguration("toggle on", com.wsturgiss.lightimmich.R.drawable.ic_light_toggle_on)
     object SELECT_OFF : LightIconConfiguration("not selected", com.wsturgiss.lightimmich.R.drawable.ic_light_select_off)

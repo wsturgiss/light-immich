@@ -17,4 +17,4 @@ import kotlinx.coroutines.flow.Flow
  @Query("UPDATE backup_records SET sizeBytes=:size,updatedAtMillis=:now WHERE mediaStoreVolume=:volume AND mediaStoreId=:mediaId AND sizeBytes<=0 AND :size>0") suspend fun repairSize(volume:String,mediaId:Long,size:Long,now:Long):Int
 }
 data class StatusCount(val status:BackupStatus,val count:Int)
-@Dao interface SummaryDao { @Query("SELECT * FROM backup_summary WHERE id=1") fun observe():Flow<BackupSummary?>; @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun save(value:BackupSummary) }
+@Dao interface SummaryDao { @Query("SELECT * FROM backup_summary WHERE id=1") fun observe():Flow<BackupSummary?>; @Query("SELECT * FROM backup_summary WHERE id=1") suspend fun get():BackupSummary?; @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun save(value:BackupSummary) }

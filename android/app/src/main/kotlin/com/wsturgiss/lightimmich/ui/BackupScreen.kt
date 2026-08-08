@@ -6,8 +6,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,14 +44,16 @@ private fun ScreenFrame(
                 center = LightTopBarCenter.Text(title),
             )
         }
-        Column(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 2f.gridUnitsAsDp(), vertical = 1.25f.gridUnitsAsDp()),
-            content = content,
-        )
+        LightScrollView(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            scrollBarPosition = LightScrollBarPosition.Inside,
+        ) {
+            Column(
+                Modifier
+                    .padding(horizontal = 2f.gridUnitsAsDp(), vertical = 1.25f.gridUnitsAsDp()),
+                content = content,
+            )
+        }
         if (bottomItems.isNotEmpty()) LightBottomBar(bottomItems)
     }
 }
@@ -70,7 +70,12 @@ private fun Value(text: String, monospace: Boolean = false) {
 }
 
 @Composable
-private fun InformationRow(label: String, value: String, onClick: (() -> Unit)? = null) {
+private fun InformationRow(
+    label: String,
+    value: String,
+    onClick: (() -> Unit)? = null,
+    trailingIconSize: Float = .75f,
+) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -82,7 +87,10 @@ private fun InformationRow(label: String, value: String, onClick: (() -> Unit)? 
             .semantics { contentDescription = "$label, $value" },
     ) {
         SectionLabel(label)
-        Value(value)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { Value(value) }
+            if (onClick != null) LightIcon(LightIcons.ARROW_RIGHT, size = trailingIconSize, contentDescription = null)
+        }
     }
 }
 
@@ -140,15 +148,34 @@ private fun FrequencyRow(minutes: Int, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ActionRow(label: String, onClick: () -> Unit) {
-    LightText(
-        label,
-        LightTextVariant.Heading,
-        modifier = Modifier
+private fun ActionRow(label: String, icon: LightIconConfiguration? = null, onClick: () -> Unit) {
+    Row(
+        Modifier
             .fillMaxWidth()
             .lightClickable(onClickLabel = label, onClick = onClick)
             .padding(vertical = .85f.gridUnitsAsDp()),
-    )
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        icon?.let {
+            LightIcon(it, size = 1.5f, contentDescription = null)
+            Spacer(Modifier.width(.5f.gridUnitsAsDp()))
+        }
+        LightText(label, LightTextVariant.Heading)
+    }
+}
+
+@Composable
+private fun NavigationRow(label: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .lightClickable(onClickLabel = label, onClick = onClick)
+            .padding(vertical = .85f.gridUnitsAsDp()),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        LightText(label, LightTextVariant.Heading, modifier = Modifier.weight(1f))
+        LightIcon(LightIcons.ARROW_RIGHT, size = 1.5f, contentDescription = null)
+    }
 }
 
 @Composable
@@ -174,17 +201,21 @@ private fun waitingCount(state: BackupUiState) = state.counts
 
 private fun failedCount(state: BackupUiState) = (state.counts[BackupStatus.RETRYABLE_FAILURE] ?: 0) + (state.counts[BackupStatus.PERMANENT_FAILURE] ?: 0)
 
-private fun statusText(state: BackupUiState, waiting: Int) = when (state.manualStatus) {
-    ManualStatus.STARTING -> "Starting backup"
-    ManualStatus.WAITING_FOR_NETWORK -> "Waiting for network"
-    ManualStatus.RUNNING -> "Backing up"
-    ManualStatus.SUCCEEDED -> if (state.summary.uploaded > 0) "${state.summary.uploaded} photos backed up" else "Backup complete"
-    ManualStatus.FAILED -> "Backup failed"
-    ManualStatus.AUTHORIZATION_EXPIRED -> "Account connection expired"
-    ManualStatus.IDLE -> when {
-        failedCount(state) > 0 -> state.summary.lastError ?: "Backup needs attention"
-        waiting == 0 -> "Up to date"
-        else -> "Photos waiting"
+internal fun statusText(state: BackupUiState, waiting: Int): String {
+    val failed = failedCount(state)
+    return when {
+        state.summary.operation == "Scanning" -> "Scanning photos"
+        state.summary.operation == "Syncing" -> "Syncing photos"
+        failed > 0 -> "$failed ${if (failed == 1) "photo" else "photos"} failed"
+        waiting > 0 -> "$waiting ${if (waiting == 1) "photo" else "photos"} waiting"
+        else -> when (state.manualStatus) {
+            ManualStatus.STARTING -> "Starting backup"
+            ManualStatus.WAITING_FOR_NETWORK -> "Waiting for network"
+            ManualStatus.RUNNING -> "Backing up"
+            ManualStatus.FAILED -> "Backup failed"
+            ManualStatus.AUTHORIZATION_EXPIRED -> "Account connection expired"
+            ManualStatus.IDLE, ManualStatus.SUCCEEDED -> "In sync"
+        }
     }
 }
 
@@ -205,7 +236,8 @@ fun BackupScreen(
         else -> null
     }
 
-    ScreenFrame(bottomItems = listOfNotNull(LightBarButton.Text("Settings", onClick = settings), bottomAction)) {
+    ScreenFrame(bottomItems = listOfNotNull(bottomAction)) {
+        val manualNetwork = manualBackupNetwork(state.cellular, state.wifiConnected)
         when {
             access == PhotoAccess.LIMITED -> BodyMessage(
                 "Limited photo access",
@@ -225,26 +257,19 @@ fun BackupScreen(
             }
 
             else -> {
-                InformationRow("Status", statusText(state, waiting))
-                InformationRow("Photos waiting", waiting.toString())
-                if (state.manualStatus == ManualStatus.IDLE && waiting > 0 && state.periodic) {
-                    state.nextSyncMillis?.let { InformationRow("Approximate sync window", formatTime(it)) }
+                InformationRow("Status", statusText(state, waiting), onClick = details, trailingIconSize = 1.5f)
+                if (state.manualStatus == ManualStatus.IDLE && state.periodic) {
+                    state.nextSyncMillis?.let { InformationRow("Approximate next refresh", formatTime(it)) }
                 }
                 if (!state.running) {
-                    ActionRow("Back up now", vm::backUpNow)
-                    if (!state.cellular) ActionRow("Back up over cellular now") { vm.backUpNow(true) }
-                    ActionRow("Re-queue all photos", vm::requeueImmich)
+                    ActionRow("Back up now (${manualNetwork.label})", LightIcons.REFRESH, vm::backUpNow)
+                    ActionRow("Re-queue all photos", LightIcons.REFRESH, vm::requeueImmich)
                     LightText("Requeues every local photo. Immich detects duplicates.", LightTextVariant.Detail, lighten = true)
                 }
-                if (failedCount(state) > 0) ActionRow("Retry failed", vm::retry)
-                Spacer(Modifier.height(.8f.gridUnitsAsDp()))
-                InformationRow(
-                    "Last backup",
-                    state.summary.lastSuccessMillis?.let(::formatDate) ?: "Not yet",
-                    onClick = details,
-                )
+                if (failedCount(state) > 0) ActionRow("Retry failed", LightIcons.REFRESH, vm::retry)
             }
         }
+        NavigationRow("Settings", settings)
     }
 }
 
@@ -254,14 +279,6 @@ fun SettingsScreen(state: BackupUiState, back: () -> Unit, configureImmich: () -
         title = "Settings",
         leftButton = LightBarButton.LightIcon(LightIcons.BACK, onClick = back),
     ) {
-        if (state.connected) {
-            InformationRow("Account", "Connected")
-            ActionRow("Disconnect account", vm::disconnect)
-        } else {
-            InformationRow("Account", "Not connected")
-            ActionRow("Connect Immich", configureImmich)
-        }
-        Spacer(Modifier.height(.8f.gridUnitsAsDp()))
         ToggleRow("Back up over cellular", state.cellular) {
             vm.cellular(!state.cellular)
         }
@@ -274,6 +291,14 @@ fun SettingsScreen(state: BackupUiState, back: () -> Unit, configureImmich: () -
                     vm.periodicMinutes(minutes)
                 }
             }
+        }
+        Spacer(Modifier.height(.8f.gridUnitsAsDp()))
+        if (state.connected) {
+            InformationRow("Account", "Connected")
+            ActionRow("Disconnect account", onClick = vm::disconnect)
+        } else {
+            InformationRow("Account", "Not connected")
+            ActionRow("Connect Immich", onClick = configureImmich)
         }
     }
 }
@@ -348,11 +373,11 @@ fun formatTime(value: Long): String = java.text.DateFormat
 @Composable
 fun DetailsScreen(state: BackupUiState, back: () -> Unit, vm: BackupViewModel) {
     ScreenFrame(
-        title = "Backup Details",
+        title = "Sync activity",
         leftButton = LightBarButton.LightIcon(LightIcons.BACK, onClick = back),
-        bottomItems = listOf(LightBarButton.Text("Retry failed", onClick = vm::retry)),
+        bottomItems = if (failedCount(state) > 0) listOf(LightBarButton.Text("Retry failed", onClick = vm::retry)) else emptyList(),
     ) {
-        InformationRow("Waiting", (state.counts[BackupStatus.PENDING] ?: 0).toString())
+        InformationRow("Photos waiting", waitingCount(state).toString())
         InformationRow(
             "Failed",
             ((state.counts[BackupStatus.RETRYABLE_FAILURE] ?: 0) +
