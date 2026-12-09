@@ -24,6 +24,10 @@ object MediaPolicy {
         else -> null
     }
     fun isCameraPath(path:String?)=folder(path)!=null
+    fun isSavedMms(path:String?,name:String?):Boolean {
+        if(normalizePath(path)!="pictures")return false
+        return name?.matches(Regex("(?i)shared_media_\\d+\\.(jpe?g|png|heic|heif|webp)"))==true
+    }
 }
 
 object SettlingPolicy {
@@ -72,9 +76,9 @@ class CameraMediaRepository(private val context:Context) {
         fun int(name:String)=index(name).takeIf{it>=0&&!c.isNull(it)}?.let(c::getInt)
         val mime=string(MediaStore.Images.Media.MIME_TYPE)?.lowercase()?:return RowResult.MimeRejected
         if(mime !in MediaPolicy.supported)return RowResult.MimeRejected
-        val path=string(MediaStore.Images.Media.RELATIVE_PATH);val folder=MediaPolicy.folder(path)?:return RowResult.PathRejected
+        val path=string(MediaStore.Images.Media.RELATIVE_PATH);val name=string(MediaStore.Images.Media.DISPLAY_NAME);val folder=MediaPolicy.folder(path)?:if(MediaPolicy.isSavedMms(path,name))PhotoFolder.LIGHT else return RowResult.PathRejected
         val id=long(MediaStore.Images.Media._ID)?:return RowResult.PathRejected;val volume=string(MediaStore.Images.Media.VOLUME_NAME)?:fallbackVolume;val uri=ContentUris.withAppendedId(android.net.Uri.parse(collection),id);val reportedSize=long(MediaStore.Images.Media.SIZE)?:0;val effectiveSize=resolveSize(uri,reportedSize)
-        return RowResult.Accepted(LocalPhoto(id,volume,uri,string(MediaStore.Images.Media.DISPLAY_NAME),path,mime,effectiveSize,long(MediaStore.Images.Media.DATE_TAKEN),long(MediaStore.Images.Media.DATE_ADDED),long(MediaStore.Images.Media.DATE_MODIFIED),int(MediaStore.Images.Media.WIDTH),int(MediaStore.Images.Media.HEIGHT)),folder)
+        return RowResult.Accepted(LocalPhoto(id,volume,uri,name,path,mime,effectiveSize,long(MediaStore.Images.Media.DATE_TAKEN),long(MediaStore.Images.Media.DATE_ADDED),long(MediaStore.Images.Media.DATE_MODIFIED),int(MediaStore.Images.Media.WIDTH),int(MediaStore.Images.Media.HEIGHT)),folder)
     }
     private fun resolveSize(uri:android.net.Uri,reported:Long):Long {if(reported>0)return reported;return runCatching{resolver.openAssetFileDescriptor(uri,"r")?.use{descriptor->descriptor.length.takeIf{it>0}?:descriptor.parcelFileDescriptor.statSize.takeIf{it>0}}}.getOrNull()?:0}
 }
