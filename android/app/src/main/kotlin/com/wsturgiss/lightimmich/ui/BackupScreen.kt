@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import com.wsturgiss.lightimmich.BuildConfig
 import com.wsturgiss.lightimmich.database.BackupStatus
+import com.wsturgiss.lightimmich.immich.ImmichSetupQr
 import com.wsturgiss.lightimmich.settings.PERIODIC_FREQUENCY_MINUTES
 import com.thelightphone.sdk.ui.*
 
@@ -303,6 +304,31 @@ fun SettingsScreen(state: BackupUiState, back: () -> Unit, configureImmich: () -
     }
 }
 
+internal data class SetupForm(val serverUrl: String = "", val apiKey: String = "", val allowHttp: Boolean = false) {
+    /** Leaves the API key out, so a logged or printed SetupForm does not leak it. */
+    override fun toString() = "SetupForm(serverUrl=$serverUrl, apiKey=<redacted>, allowHttp=$allowHttp)"
+}
+
+internal data class SetupScanOutcome(val form: SetupForm, val message: String)
+
+/**
+ * Applies a scanned QR code to the setup form. A valid setup code replaces the server URL and
+ * API key, and turns on "Allow unencrypted HTTP" when its URL is http://. Anything else leaves
+ * the form as it was and returns the reason as the message.
+ */
+internal fun applySetupScan(form: SetupForm, raw: String): SetupScanOutcome =
+    when (val result = ImmichSetupQr.parse(raw)) {
+        is ImmichSetupQr.ParseResult.Success -> {
+            val config = result.config
+            SetupScanOutcome(
+                SetupForm(config.url, config.apiKey, form.allowHttp || config.usesHttp),
+                if (config.usesHttp) "Setup code scanned. It uses unencrypted HTTP. Check the server URL, then tap Connect."
+                else "Setup code scanned. Check the server URL, then tap Connect.",
+            )
+        }
+        is ImmichSetupQr.ParseResult.Failure -> SetupScanOutcome(form, result.reason)
+    }
+
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 fun ImmichSetupScreen(state: BackupUiState, back: () -> Unit, vm: BackupViewModel) {
@@ -310,6 +336,8 @@ fun ImmichSetupScreen(state: BackupUiState, back: () -> Unit, vm: BackupViewMode
     var apiKey by remember { mutableStateOf("") }
     var allowHttp by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<SetupField?>(null) }
+    var scanning by remember { mutableStateOf(false) }
+    var scanMessage by remember { mutableStateOf<String?>(null) }
     val connecting = state.connectionStatus == ConnectionStatus.ATTEMPTING
     val errorRequester = remember { BringIntoViewRequester() }
     LaunchedEffect(state.configurationError) {
@@ -328,6 +356,21 @@ fun ImmichSetupScreen(state: BackupUiState, back: () -> Unit, vm: BackupViewMode
         )
         return
     }
+    if (scanning) {
+        QrScannerScreen(
+            title = "Scan setup code",
+            onScanned = { raw ->
+                val outcome = applySetupScan(SetupForm(serverUrl, apiKey, allowHttp), raw)
+                serverUrl = outcome.form.serverUrl
+                apiKey = outcome.form.apiKey
+                allowHttp = outcome.form.allowHttp
+                scanMessage = outcome.message
+                scanning = false
+            },
+            onBack = { scanning = false },
+        )
+        return
+    }
     ScreenFrame(
         title = "Connect Immich",
         leftButton = LightBarButton.LightIcon(LightIcons.BACK, onClick = back),
@@ -339,8 +382,11 @@ fun ImmichSetupScreen(state: BackupUiState, back: () -> Unit, vm: BackupViewMode
             },
         ),
     ) {
-        BodyMessage("Immich server", "Enter your Immich server URL and an API key from its API Keys settings.")
+        BodyMessage("Immich server", "Enter your Immich server URL and an API key from its API Keys settings, or scan a setup code.")
         Spacer(Modifier.height(.8f.gridUnitsAsDp()))
+        ActionRow("Scan setup code", onClick = { if (!connecting) { scanMessage = null; scanning = true } })
+        scanMessage?.let { LightText(it, LightTextVariant.Detail, lighten = true) }
+        Spacer(Modifier.height(.6f.gridUnitsAsDp()))
         InformationRow("Server URL", serverUrl.ifBlank { "Not set" }, onClick = if (connecting) null else { { editing = SetupField.SERVER_URL } })
         Spacer(Modifier.height(.6f.gridUnitsAsDp()))
         InformationRow("API key", if (apiKey.isBlank()) "Not set" else "Set", onClick = if (connecting) null else { { editing = SetupField.API_KEY } })
