@@ -15,6 +15,28 @@ Immich app.
 You can also add this repository to Light Phone Manager after publishing the
 APK as a GitHub Release asset. The asset name must not contain `debug`.
 
+## Connect with a setup QR code
+
+Instead of typing the server URL and API key on the phone, scan them from a
+QR code made on your computer:
+
+1. In Immich on the web, create an API key (Account Settings > API Keys).
+2. On the computer, run:
+
+   ```bash
+   scripts/make-setup-qr.sh https://photos.example.com
+   ```
+
+   It prompts for the API key without echoing it (or reads `IMMICH_API_KEY`)
+   and writes `immich-setup-qr.png`. Pass `--terminal` to also draw the code
+   in the terminal, and `--allow-http` for an `http://` server on a trusted
+   local network. Needs `qrencode` and `python3`.
+3. On the phone, open Settings > Connect Immich > Scan setup code, allow
+   camera access, and point the camera at the code.
+4. Check the server URL, then tap Connect.
+
+The QR code contains the API key. Delete the PNG once you have scanned it.
+
 ## Build a release APK
 
 The release APK must always use the same signing key. Android will reject an
